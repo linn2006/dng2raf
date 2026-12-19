@@ -54,15 +54,15 @@ button{font:inherit}
 .drop .file{margin-top:auto;font-weight:600;overflow-wrap:anywhere}
 .drop .meta{color:var(--mute);font-size:14px}
 .drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
-.go{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:20px 0 0}
+.go{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:0 0 18px}
 .btn{background:var(--acc);color:#fff;border:0;border-radius:999px;padding:13px 30px;min-height:48px;font-weight:600;font-size:17px;cursor:pointer}
 .btn:disabled{background:var(--line);color:var(--mute);cursor:not-allowed}
 .btn.dark{background:var(--ink);color:var(--bg)}
 .status{color:var(--mute);font-size:15px}
-.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-top:18px;display:none}
+.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin:-4px 0 18px;display:none}
 .bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
-.err{display:none;margin-top:16px;padding:14px 16px;border-radius:10px;background:var(--soft);border-left:4px solid var(--acc)}
-.done{display:none;margin-top:20px;padding:20px;border-radius:14px;background:var(--soft)}
+.err{display:none;margin:0 0 18px;padding:14px 16px;border-radius:10px;background:var(--soft);border-left:4px solid var(--acc)}
+.done{display:none;margin:0 0 20px;padding:20px;border-radius:14px;background:var(--soft)}
 .done h2{font-size:26px;margin-bottom:6px}
 .stats{display:flex;flex-wrap:wrap;gap:8px 22px;margin:12px 0 16px;font-size:15px}
 .stats b{display:block;font:800 24px/1.1 "Sofia Sans Condensed",sans-serif}
@@ -84,6 +84,19 @@ details{margin-top:14px;color:var(--mute);font-size:14px}
 pre{white-space:pre-wrap;margin:8px 0 0;font-size:13px}
 </style>
 <main class="wrap tool">
+  <div class="go">
+    <button class="btn" id="run" disabled>変換する</button>
+    <span class="status" id="st">下の 2 つの枠にファイルを入れてください（ドラッグでも選べます）。</span>
+  </div>
+  <div class="bar" id="bar"><i id="barI"></i></div>
+  <div class="err" id="err" role="alert"></div>
+  <section class="done" id="done">
+    <h2>ノイズ除去版 RAF ができました</h2>
+    <div class="stats" id="stats"></div>
+    <button class="btn dark" id="save">保存する</button>
+    <span class="status" id="saveNote"></span>
+    <details><summary>処理の記録</summary><pre id="log"></pre></details>
+  </section>
   <div class="drops">
     <label class="drop" id="dRaf">
       <span class="n">1</span>
@@ -103,19 +116,6 @@ pre{white-space:pre-wrap;margin:8px 0 0;font-size:13px}
   <section class="info" id="info" hidden>
     <h2>RAF の中身</h2>
     <div class="igrid" id="igrid"></div>
-  </section>
-  <div class="go">
-    <button class="btn" id="run" disabled>変換する</button>
-    <span class="status" id="st">2 つのファイルを選ぶか、ここにドラッグしてください。</span>
-  </div>
-  <div class="bar" id="bar"><i id="barI"></i></div>
-  <div class="err" id="err" role="alert"></div>
-  <section class="done" id="done">
-    <h2>ノイズ除去版 RAF ができました</h2>
-    <div class="stats" id="stats"></div>
-    <button class="btn dark" id="save">保存する</button>
-    <span class="status" id="saveNote"></span>
-    <details><summary>処理の記録</summary><pre id="log"></pre></details>
   </section>
 </main>
 
@@ -176,7 +176,7 @@ function setFile(kind, f) {
   $("f" + K).textContent = f ? f.name : ""; $("m" + K).textContent = f ? fmt(f.size) : "";
   $("d" + K).classList.toggle("ok", !!f);
   $("run").disabled = !(files.raf && files.dng);
-  $("st").textContent = files.raf && files.dng ? "準備ができました。" : "2 つのファイルを選ぶか、ここにドラッグしてください。";
+  $("st").textContent = files.raf && files.dng ? "準備ができました。" : "下の 2 つの枠にファイルを入れてください（ドラッグでも選べます）。";
   if (kind === "raf") showInfo(f);
 }
 $("iRaf").addEventListener("change", (e) => setFile("raf", e.target.files[0] || null));
