@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LR ノイズ除去 → RAF 変換</title>
+<meta name="claude:search" content="富士フイルム X-T30 III の非圧縮 RAF と、Lightroom のノイズ除去で作った DNG を読み込み、ノイズ除去済みのセンサーデータを持つ RAF を書き出す変換ツール。処理はブラウザの中だけで行い、ファイルはアップロードしない。白地に黒と朱色の、2 つのファイル置き場と変換ボタンが並ぶ一枚のツール画面。RAW 変換、DNG to RAF、X RAW STUDIO 用の下ごしらえ。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Sofia+Sans+Condensed:wght@800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f3ece8);--mute:light-dark(#5d5753,#b3a9a3);--line:light-dark(#e2dcd8,#3a302b);--acc:#ff4a1c;--soft:light-dark(#fff1ec,#2a1712)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Instrument Sans","Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Sofia Sans Condensed","Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif;font-weight:800;line-height:1.08;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+button{font:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:#111;color:#fff;position:relative;overflow:hidden}
+.top .wrap{padding-top:34px;padding-bottom:30px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end}
+.top h1{font-size:clamp(34px,6vw,52px)}
+.top h1 b{color:var(--acc);font-weight:800}
+.top p{margin:10px 0 0;color:#d9d2ce;max-width:60ch}
+.xt{display:grid;grid-template-columns:repeat(6,14px);gap:3px}
+.xt i{width:14px;height:14px;display:block;border-radius:2px}
+@media(max-width:600px){.xt{display:none}.top .wrap{grid-template-columns:1fr}}
+</style>
+<header class="top">
+  <div class="wrap">
+    <div>
+      <h1>LR ノイズ除去 <b>→</b> RAF</h1>
+      <p>Lightroom でノイズ除去した写真を、フジのカメラが読める RAF に戻します。X RAW STUDIO で、純正のフィルムシミュレーションをもう一度かけられます。</p>
+    </div>
+    <div class="xt" id="xt" aria-hidden="true"></div>
+  </div>
+</header>
+
+<style>
+.tool{padding:28px 0 8px}
+.drops{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media(max-width:720px){.drops{grid-template-columns:1fr}}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:22px;min-height:168px;display:flex;flex-direction:column;gap:6px;cursor:pointer;position:relative;transition:border-color .15s,background .15s}
+.drop:hover,.drop.over{border-color:var(--acc);background:var(--soft)}
+.drop.ok{border-style:solid;border-color:var(--ink)}
+.drop .n{font:800 15px/1 "Sofia Sans Condensed",sans-serif;color:var(--acc)}
+.drop h2{font-size:28px}
+.drop .hint{color:var(--mute);font-size:15px}
+.drop .file{margin-top:auto;font-weight:600;overflow-wrap:anywhere}
+.drop .meta{color:var(--mute);font-size:14px}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.go{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:20px 0 0}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:999px;padding:13px 30px;min-height:48px;font-weight:600;font-size:17px;cursor:pointer}
+.btn:disabled{background:var(--line);color:var(--mute);cursor:not-allowed}
+.btn.dark{background:var(--ink);color:var(--bg)}
+.status{color:var(--mute);font-size:15px}
+.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-top:18px;display:none}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.err{display:none;margin-top:16px;padding:14px 16px;border-radius:10px;background:var(--soft);border-left:4px solid var(--acc)}
+.done{display:none;margin-top:20px;padding:20px;border-radius:14px;background:var(--soft)}
+.done h2{font-size:26px;margin-bottom:6px}
+.stats{display:flex;flex-wrap:wrap;gap:8px 22px;margin:12px 0 16px;font-size:15px}
+.stats b{display:block;font:800 24px/1.1 "Sofia Sans Condensed",sans-serif}
+details{margin-top:14px;color:var(--mute);font-size:14px}
+pre{white-space:pre-wrap;margin:8px 0 0;font-size:13px}
+</style>
+<main class="wrap tool">
+  <div class="drops">
+    <label class="drop" id="dRaf">
+      <span class="n">1</span>
+      <h2>元の RAF</h2>
+      <span class="hint">カメラで撮った非圧縮の .RAF（X-T30 III）</span>
+      <span class="file" id="fRaf"></span><span class="meta" id="mRaf"></span>
+      <input type="file" id="iRaf" accept=".raf,.RAF">
+    </label>
+    <label class="drop" id="dDng">
+      <span class="n">2</span>
+      <h2>ノイズ除去した DNG</h2>
+      <span class="hint">同じ写真を Lightroom の「強化」→「ノイズ除去」で書き出した .dng</span>
+      <span class="file" id="fDng"></span><span class="meta" id="mDng"></span>
+      <input type="file" id="iDng" accept=".dng,.DNG">
+    </label>
+  </div>
+  <div class="go">
+    <button class="btn" id="run" disabled>変換する</button>
+    <span class="status" id="st">2 つのファイルを選ぶか、ここにドラッグしてください。</span>
+  </div>
+  <div class="bar" id="bar"><i id="barI"></i></div>
+  <div class="err" id="err" role="alert"></div>
+  <section class="done" id="done">
+    <h2>ノイズ除去版 RAF ができました</h2>
+    <div class="stats" id="stats"></div>
+    <button class="btn dark" id="save">保存する</button>
+    <span class="status" id="saveNote"></span>
+    <details><summary>処理の記録</summary><pre id="log"></pre></details>
+  </section>
+</main>
+
+<style>
+.how{padding:34px 0 46px}
+.how h2{font-size:32px;margin-bottom:16px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;counter-reset:s}
+@media(max-width:820px){.steps{grid-template-columns:1fr}}
+.steps div{border-top:4px solid var(--ink);padding-top:12px}
+.steps div::before{counter-increment:s;content:counter(s);font:800 34px/1 "Sofia Sans Condensed",sans-serif;color:var(--acc)}
+.steps h3{margin:6px 0 4px;font-size:18px}
+.steps p{margin:0;color:var(--mute)}
+.notes{margin-top:30px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 28px}
+@media(max-width:820px){.notes{grid-template-columns:1fr}}
+.notes p{margin:0;padding-left:14px;border-left:2px solid var(--line);font-size:15px}
+.notes b{color:var(--ink)}
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:13px;padding:18px 0 30px}
+</style>
+<section class="wrap how">
+  <h2>使い方</h2>
+  <div class="steps">
+    <div><h3>非圧縮で撮る</h3><p>カメラの RAW 記録方式を「非圧縮」にして撮影します。可逆圧縮の RAF にはまだ対応していません。</p></div>
+    <div><h3>Lightroom でノイズ除去</h3><p>「強化」→「ノイズ除去」だけをかけて DNG を作ります。スーパー解像度はオフにしてください。</p></div>
+    <div><h3>ここで RAF に戻す</h3><p>元の RAF と DNG を入れて変換し、できた RAF を X RAW STUDIO で現像します。NR は −4 がお勧めです。</p></div>
+  </div>
+  <div class="notes">
+    <p><b>ファイルは外に出ません。</b>読み込みも変換も、すべてこのブラウザの中で行います。</p>
+    <p><b>変わるのはセンサーデータだけ。</b>撮影情報やフィルムシミュレーションの設定、白飛びした画素は元のままです。</p>
+    <p><b>確認済みの機種は X-T30 III だけです。</b>ほかの機種でも動くことはありますが、結果は確かめてください。</p>
+    <p><b>claude.ai で開いている場合は ZIP で保存されます。</b>ZIP を展開すると RAF が出てきます。</p>
+  </div>
+</section>
+<footer><div class="wrap">JPEG XL の展開に icodec（libjxl、MIT ライセンス）を使っています。元の RAF は書き換えず、新しいファイルとして保存します。</div></footer>
+
+<script type="application/octet-stream" id="jxlwasm">__WASM_B64__</script>
+<script type="module">
+__JXL_FACTORY__
+window.__jxlFactory = Module;
+</script>
+<script type="module">
+__CORE__
+
+{
+const $ = (i) => document.getElementById(i);
+// decorative X-Trans pattern (first 6x6 of the sensor layout): R vermilion, G ink, B grey
+const XT = [1,1,0,1,1,2, 1,1,2,1,1,0, 2,0,1,0,2,1, 1,1,2,1,1,0, 1,1,0,1,1,2, 0,2,1,2,0,1];
+$("xt").innerHTML = XT.map((c) => `<i style="background:${["#ff4a1c", "#f3ece8", "#7d726c"][c]}"></i>`).join("");
+
+const files = { raf: null, dng: null };
+const fmt = (n) => (n / 1048576).toFixed(1) + " MB";
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let result = null;
+
+function showErr(msg) { const e = $("err"); e.textContent = msg; e.style.display = msg ? "block" : "none"; }
+function setFile(kind, f) {
+  files[kind] = f; result = null; $("done").style.display = "none"; showErr("");
+  const K = kind === "raf" ? "Raf" : "Dng";
+  $("f" + K).textContent = f ? f.name : ""; $("m" + K).textContent = f ? fmt(f.size) : "";
+  $("d" + K).classList.toggle("ok", !!f);
+  $("run").disabled = !(files.raf && files.dng);
+  $("st").textContent = files.raf && files.dng ? "準備ができました。" : "2 つのファイルを選ぶか、ここにドラッグしてください。";
+}
+$("iRaf").addEventListener("change", (e) => setFile("raf", e.target.files[0] || null));
+$("iDng").addEventListener("change", (e) => setFile("dng", e.target.files[0] || null));
+for (const [id, kind] of [["dRaf", "raf"], ["dDng", "dng"]]) {
+  const d = $(id);
+  d.addEventListener("dragover", (e) => { e.preventDefault(); d.classList.add("over"); });
+  d.addEventListener("dragleave", () => d.classList.remove("over"));
+  d.addEventListener("drop", (e) => { e.preventDefault(); d.classList.remove("over"); if (e.dataTransfer.files[0]) setFile(kind, e.dataTransfer.files[0]); });
+}
+// dropping both files anywhere sorts them by extension
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {
+  if (e.defaultPrevented && e.target.closest?.(".drop")) return;
+  e.preventDefault();
+  for (const f of e.dataTransfer?.files || []) { if (/\.raf$/i.test(f.name)) setFile("raf", f); else if (/\.dng$/i.test(f.name)) setFile("dng", f); }
+});
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function progress(p, msg) { $("bar").style.display = "block"; $("barI").style.width = Math.round(p * 100) + "%"; if (msg) $("st").textContent = msg; }
+
+let jxl = null;
+async function getDecoder() {
+  if (jxl) return jxl;
+  globalThis._icodec_ImageData = (data, width, height, depth) => ({ data, width, height, depth });
+  const b64 = $("jxlwasm").textContent.trim(), bin = atob(b64), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  jxl = await window.__jxlFactory({ wasmBinary: u8 });
+  return jxl;
+}
+
+$("run").addEventListener("click", async () => {
+  const btn = $("run"); btn.disabled = true; showErr(""); $("done").style.display = "none";
+  const logs = []; const log = (s) => logs.push(s);
+  try {
+    progress(0.02, "ファイルを読み込んでいます…"); await tick();
+    const [rafU8, dngU8] = await Promise.all([files.raf, files.dng].map(async (f) => new Uint8Array(await f.arrayBuffer())));
+    progress(0.08, "ファイルを調べています…"); await tick();
+    const raf = parseRAF(rafU8), dng = parseDNG(dngU8);
+    log(`RAF: ${files.raf.name}  ${raf.model}  ${raf.W}x${raf.H}, 有効範囲 ${raf.cw}x${raf.ch} @(${raf.top},${raf.left})`);
+    log(`DNG: ${files.dng.name}  ${dng.model}  ${dng.software}  元ファイル名 ${dng.original}  タイル ${dng.tiles.length}`);
+    const warn = [];
+    if (!/X-T30 III/.test(raf.model)) warn.push(`この RAF の機種（${raf.model}）は未確認です。結果をよく確かめてください。`);
+    const dec = await getDecoder();
+    const rgb = await decodeDenoised(dng, async (b) => {
+      const im = dec.decode(b); if (!im || typeof im === "string") throw new UserError("ノイズ除去データを展開できませんでした" + (typeof im === "string" ? `（${im}）` : "") + "。");
+      await tick();
+      return { w: im.width, h: im.height, ch: im.data.length / (im.width * im.height * 2), data: new Uint16Array(im.data.buffer, im.data.byteOffset, im.data.byteLength / 2) };
+    }, (i, n) => progress(0.1 + 0.6 * i / n, `ノイズ除去データを展開しています… ${i}/${n}`));
+    progress(0.75, "明るさを合わせて、センサーデータを差し替えています…"); await tick();
+    const { out, coef, kept } = inject(rafU8, raf, dng, rgb, log);
+    const name = files.raf.name.replace(/\.raf$/i, "") + "_LRdenoise.RAF";
+    result = { name, out };
+    progress(1, "完了しました。");
+    $("stats").innerHTML = [
+      ["保存するファイル", esc(name)],
+      ["サイズ", fmt(out.length)],
+      ["色ごとの倍率 R / G / B", coef.map((k) => k.scale.toFixed(0)).join(" / ")],
+      ["そのまま残した白飛び画素", kept.toLocaleString()],
+    ].map(([k, v]) => `<span>${k}<b>${v}</b></span>`).join("");
+    if (warn.length) { $("stats").insertAdjacentHTML("beforeend", `<span style="flex-basis:100%;color:var(--acc)">${warn.map(esc).join("<br>")}</span>`); }
+    $("log").textContent = logs.join("\n");
+    $("saveNote").textContent = canCapability ? "claude.ai 上では ZIP で保存されます。" : "";
+    $("done").style.display = "block";
+  } catch (e) {
+    console.error(e);
+    progress(0, " ");
+    $("bar").style.display = "none";
+    showErr(e instanceof UserError ? e.message : "予期しないエラーで変換できませんでした：" + (e?.message || e));
+    $("st").textContent = "";
+  } finally { btn.disabled = !(files.raf && files.dng); }
+});
+
+// saving: inside claude.ai the page uses the downloads capability (RAF is not an allowed type, so it is zipped);
+// opened as a standalone file, an ordinary link download saves the .RAF itself.
+const canCapability = typeof window.claude?.use === "function";
+$("save").addEventListener("click", async () => {
+  if (!result) return;
+  const note = $("saveNote");
+  if (canCapability) {
+    const dl = await window.claude.use("downloads");
+    if (!dl) { note.textContent = "このページでは保存できません。ページを HTML ファイルとして手元に保存して開くと、保存できます。"; return; }
+    note.textContent = "ZIP を作っています…"; await tick();
+    try {
+      const r = await dl.save({ filename: result.name.replace(/\.RAF$/, "") + ".zip", data: zipStore(result.name, result.out) });
+      note.textContent = r.status === "saved" ? "保存しました。ZIP を展開すると RAF が出てきます。" : "";
+    } catch (e) {
+      note.textContent = e?.code === "declined" ? "保存を取りやめました。" : e?.code === "rate_limited" ? "少し待ってからもう一度押してください。" : "保存できませんでした（" + (e?.code || e?.message || e) + "）。";
+    }
+  } else {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([result.out])); a.download = result.name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    note.textContent = "ダウンロードを始めました。";
+  }
+});
+}
+</script>
+</body>
+</html>
