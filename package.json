@@ -8,5 +8,6 @@
   },
   "devDependencies": {
     "icodec": "0.6.0"
-  }
+  },
+  "license": "MIT"
 }

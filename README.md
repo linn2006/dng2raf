@@ -54,4 +54,6 @@ python3 build.py  # src/ から index.html を生成
 - 富士フイルム、Adobe とは関係のない非公式ツールです。ファイル形式は公開情報と実ファイルの解析に基づいていて、将来のカメラファームウェアや Lightroom の更新で使えなくなる可能性があります。
 - 元のファイルは書き換えません。結果は新しいファイルとして保存されます。
 
-同梱しているライブラリのライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
+## ライセンス
+
+[MIT License](LICENSE)。`index.html` に同梱している JPEG XL デコーダー（icodec / libjxl ほか）のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
