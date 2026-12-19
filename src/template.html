@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LR ノイズ除去 → RAF 変換</title>
-<meta name="claude:search" content="富士フイルム X-T30 III の非圧縮 RAF と、Lightroom のノイズ除去で作った DNG を読み込み、ノイズ除去済みのセンサーデータを持つ RAF を書き出す変換ツール。処理はブラウザの中だけで行い、ファイルはアップロードしない。白地に黒と朱色の、2 つのファイル置き場と変換ボタンが並ぶ一枚のツール画面。RAW 変換、DNG to RAF、X RAW STUDIO 用の下ごしらえ。">
+<meta name="claude:search" content="富士フイルム X-T30 III の非圧縮 RAF と、Lightroom のノイズ除去で作った DNG を読み込み、ノイズ除去済みのセンサーデータを持つ RAF を書き出す変換ツール。読み込んだ RAF の機種・撮影設定・ファイル構造も一覧表示する。処理はブラウザの中だけで行い、ファイルはアップロードしない。白地に黒と朱色の、2 つのファイル置き場と変換ボタンが並ぶ一枚のツール画面。RAW 変換、DNG to RAF、X RAW STUDIO 用の下ごしらえ。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Sofia+Sans+Condensed:wght@800&display=swap">
 <style>
@@ -67,6 +67,20 @@ button{font:inherit}
 .stats{display:flex;flex-wrap:wrap;gap:8px 22px;margin:12px 0 16px;font-size:15px}
 .stats b{display:block;font:800 24px/1.1 "Sofia Sans Condensed",sans-serif}
 details{margin-top:14px;color:var(--mute);font-size:14px}
+.info{margin-top:18px;border:2px solid var(--ink);border-radius:14px;padding:18px 20px}
+.info h2{font-size:24px;margin-bottom:10px}
+.igrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 28px}
+@media(max-width:900px){.igrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.igrid{grid-template-columns:1fr}}
+.igrid h3{grid-column:1/-1;margin:12px 0 2px;font-size:14px;color:var(--acc)}
+.igrid h3:first-child{margin-top:0}
+.igrid dl{margin:0;display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:5px 0;font-size:15px}
+.igrid dt{color:var(--mute);flex:none}
+.igrid dd{margin:0;text-align:end;font-weight:600;overflow-wrap:anywhere}
+.reveal{background:none;border:1px solid var(--line);border-radius:6px;padding:2px 10px;min-height:32px;color:var(--ink);font-weight:600;cursor:pointer;letter-spacing:.1em}
+.mini{display:inline-grid;grid-template-columns:repeat(6,11px);gap:2px;vertical-align:middle}
+.mini i{width:11px;height:11px;border-radius:2px;display:block}
+.inote{grid-column:1/-1;color:var(--acc);font-size:14px;margin-top:8px}
 pre{white-space:pre-wrap;margin:8px 0 0;font-size:13px}
 </style>
 <main class="wrap tool">
@@ -86,6 +100,10 @@ pre{white-space:pre-wrap;margin:8px 0 0;font-size:13px}
       <input type="file" id="iDng" accept=".dng,.DNG">
     </label>
   </div>
+  <section class="info" id="info" hidden>
+    <h2>RAF の中身</h2>
+    <div class="igrid" id="igrid"></div>
+  </section>
   <div class="go">
     <button class="btn" id="run" disabled>変換する</button>
     <span class="status" id="st">2 つのファイルを選ぶか、ここにドラッグしてください。</span>
@@ -146,7 +164,7 @@ const $ = (i) => document.getElementById(i);
 const XT = [1,1,0,1,1,2, 1,1,2,1,1,0, 2,0,1,0,2,1, 1,1,2,1,1,0, 1,1,0,1,1,2, 0,2,1,2,0,1];
 $("xt").innerHTML = XT.map((c) => `<i style="background:${["#ff4a1c", "#f3ece8", "#7d726c"][c]}"></i>`).join("");
 
-const files = { raf: null, dng: null };
+const files = { raf: null, dng: null, rafU8: null };
 const fmt = (n) => (n / 1048576).toFixed(1) + " MB";
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let result = null;
@@ -159,8 +177,49 @@ function setFile(kind, f) {
   $("d" + K).classList.toggle("ok", !!f);
   $("run").disabled = !(files.raf && files.dng);
   $("st").textContent = files.raf && files.dng ? "準備ができました。" : "2 つのファイルを選ぶか、ここにドラッグしてください。";
+  if (kind === "raf") showInfo(f);
 }
 $("iRaf").addEventListener("change", (e) => setFile("raf", e.target.files[0] || null));
+
+const RGBC = ["#ff4a1c", "#3a9a4a", "#2f6fd6"];
+function row(k, v) { return v === undefined || v === null || v === "" ? "" : `<dl><dt>${esc(k)}</dt><dd>${typeof v === "object" ? v.html : esc(v)}</dd></dl>`; }
+function secret(v) { return v ? { html: `<button class="reveal" type="button" data-v="${esc(v)}" aria-label="クリックで表示">クリックで表示</button>` } : undefined; }
+async function showInfo(f) {
+  const box = $("info");
+  files.rafU8 = null; box.hidden = true;
+  if (!f) return;
+  const u8 = new Uint8Array(await f.arrayBuffer());
+  if (files.raf !== f) return; // another file was chosen meanwhile
+  files.rafU8 = u8;
+  let I;
+  try { I = parseRAFInfo(u8); } catch (e) { $("igrid").innerHTML = `<p class="inote">${esc(e.message || e)}</p>`; box.hidden = false; return; }
+  const { header: H, layout: L, shot: S, serial: Z } = I;
+  const wh = (a) => (a ? `${a[0]} × ${a[1]}` : undefined);
+  const grid = L.xtrans ? { html: `<span class="mini" aria-label="X-Trans 配列">${L.xtrans.map((c) => `<i style="background:${RGBC[c] || "#888"}" title="${"RGB"[c] || "?"}"></i>`).join("")}</span>` } : undefined;
+  $("igrid").innerHTML = [
+    "<h3>カメラ</h3>",
+    row("機種", H.model), row("カメラ ID", H.cameraId), row("ファームウェア", H.firmware), row("データ形式", L.condition),
+    row("本体シリアル", secret(Z.body)), row("内部シリアル", secret(Z.internal)),
+    "<h3>撮影</h3>",
+    row("撮影日時", S.date), row("ISO", S.iso), row("シャッター速度", S.exposure), row("絞り", S.aperture),
+    row("焦点距離", S.focal), row("レンズ", S.lens), row("レンズシリアル", secret(Z.lens)),
+    row("フィルムシミュレーション", S.film), row("ホワイトバランス", S.wb), row("ダイナミックレンジ", S.dr),
+    "<h3>RAF の構造</h3>",
+    row("RAF フォーマット", H.version + (H.dirVersion ? ` / ディレクトリ ${H.dirVersion}` : "")), row("圧縮", H.compression),
+    row("センサー全体", wh(L.full)), row("有効範囲", L.active ? `${wh(L.active)}（上 ${L.origin?.[0]}・左 ${L.origin?.[1]} から）` : undefined),
+    row("ビット深度", L.bits ? L.bits + " bit" : undefined), row("黒レベル", L.black), row("X-Trans 配列", grid),
+    row("レンズ補正データ", L.lensCorrection ? "あり" : undefined),
+    row("埋め込み JPEG", L.sections ? fmt(L.sections.jpeg[1]) : undefined), row("センサーデータ", L.sections ? fmt(L.sections.cfa[1]) : undefined),
+    H.compressed ? `<p class="inote">この RAF は${esc(H.compression)}のため、今の版では変換できません。</p>` : "",
+  ].join("");
+  box.hidden = false;
+}
+$("igrid").addEventListener("click", (e) => {
+  const b = e.target.closest(".reveal"); if (!b) return;
+  const shown = b.dataset.shown === "1";
+  b.textContent = shown ? "クリックで表示" : b.dataset.v; b.dataset.shown = shown ? "0" : "1";
+  b.style.letterSpacing = shown ? ".1em" : "0"; b.setAttribute("aria-label", shown ? "クリックで表示" : "クリックで隠す");
+});
 $("iDng").addEventListener("change", (e) => setFile("dng", e.target.files[0] || null));
 for (const [id, kind] of [["dRaf", "raf"], ["dDng", "dng"]]) {
   const d = $(id);
@@ -194,7 +253,8 @@ $("run").addEventListener("click", async () => {
   const logs = []; const log = (s) => logs.push(s);
   try {
     progress(0.02, "ファイルを読み込んでいます…"); await tick();
-    const [rafU8, dngU8] = await Promise.all([files.raf, files.dng].map(async (f) => new Uint8Array(await f.arrayBuffer())));
+    const rafU8 = files.rafU8 || new Uint8Array(await files.raf.arrayBuffer());
+    const dngU8 = new Uint8Array(await files.dng.arrayBuffer());
     progress(0.08, "ファイルを調べています…"); await tick();
     const raf = parseRAF(rafU8), dng = parseDNG(dngU8);
     log(`RAF: ${files.raf.name}  ${raf.model}  ${raf.W}x${raf.H}, 有効範囲 ${raf.cw}x${raf.ch} @(${raf.top},${raf.left})`);

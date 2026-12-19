@@ -231,3 +231,82 @@ export function zipStore(name, data) {
   end.setUint32(12, 46 + nb.length, true); end.setUint32(16, cdOff, true);
   return new Blob([lh, nb, data, cd, nb, end], { type: "application/zip" });
 }
+
+// ---------- RAF information for display (tolerant: never throws for a readable RAF) ----------
+const FILM = { 0x0: "PROVIA / スタンダード", 0x100: "F1", 0x110: "F1a", 0x120: "ASTIA / ソフト", 0x130: "F1c", 0x200: "Velvia（F2）", 0x300: "F3", 0x400: "Velvia / ビビッド", 0x500: "PRO Neg. Std", 0x501: "PRO Neg. Hi", 0x600: "クラシッククローム", 0x700: "ETERNA / シネマ", 0x800: "クラシックネガ", 0x900: "ETERNA ブリーチバイパス", 0xa00: "ノスタルジックネガ", 0xb00: "REALA ACE" };
+const MONO = { 0x300: "モノクロ", 0x301: "モノクロ＋Rフィルター", 0x302: "モノクロ＋Yeフィルター", 0x303: "モノクロ＋Gフィルター", 0x310: "セピア", 0x500: "ACROS", 0x501: "ACROS＋Rフィルター", 0x502: "ACROS＋Yeフィルター", 0x503: "ACROS＋Gフィルター" };
+const WB = { 0x0: "オート", 0x1: "オート（ホワイト優先）", 0x2: "オート（雰囲気優先）", 0x100: "晴天", 0x200: "日陰", 0x300: "蛍光灯1", 0x301: "蛍光灯2", 0x302: "蛍光灯3", 0x400: "電球", 0x500: "フラッシュ", 0x600: "水中", 0xf00: "カスタム1", 0xf01: "カスタム2", 0xf02: "カスタム3", 0xff0: "色温度指定" };
+const hex = (v, n = 4) => "0x" + v.toString(16).toUpperCase().padStart(n, "0");
+
+export function parseRAFInfo(u8) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const info = { header: {}, layout: {}, shot: {}, serial: {} };
+  const H = info.header, L = info.layout, S = info.shot;
+  if (cstr(u8, 0, 16) !== "FUJIFILMCCD-RAW ") throw new UserError("RAF ファイルではありません。");
+  H.model = cstr(u8, 0x1c, 0x3c);
+  H.cameraId = cstr(u8, 0x14, 0x1c);
+  H.version = cstr(u8, 0x10, 0x14);
+  H.dirVersion = cstr(u8, 0x3c, 0x40);
+  const comp = dv.getUint32(0x6c);
+  H.compression = comp === 0 ? "非圧縮" : comp === 2 ? "可逆圧縮" : `不明（${comp}）`;
+  H.compressed = comp !== 0;
+  H.fileSize = u8.length;
+  const jpegOff = dv.getUint32(0x54), jpegLen = dv.getUint32(0x58), metaOff = dv.getUint32(0x5c), cfaOff = dv.getUint32(0x64), cfaLen = dv.getUint32(0x68);
+  L.sections = { jpeg: [jpegOff, jpegLen], meta: [metaOff, dv.getUint32(0x60)], cfa: [cfaOff, cfaLen] };
+  try {
+    let p = metaOff + 4;
+    for (let i = 0, n = dv.getUint32(metaOff); i < n; i++) {
+      const t = dv.getUint16(p), s = dv.getUint16(p + 2), o = p + 4;
+      if (t === 0x100) L.full = [dv.getUint16(o + 2), dv.getUint16(o)];
+      else if (t === 0x110) L.origin = [dv.getUint16(o), dv.getUint16(o + 2)];
+      else if (t === 0x111) L.active = [dv.getUint16(o + 2), dv.getUint16(o)];
+      else if (t === 0x131 && s === 36) L.xtrans = Array.from(u8.subarray(o, o + 36));
+      else if (t === 0x2ff0 && s >= 6) { const g = dv.getUint16(o), r = dv.getUint16(o + 2), b = dv.getUint16(o + 4); L.wbLevels = { r, g, b }; }
+      else if (t === 0xca00) L.condition = cstr(u8, o, o + s);
+      p += 4 + s;
+    }
+  } catch { /* keep what was read */ }
+  try {
+    const ifd = readIFD(dv, cfaOff, dv.getUint32(cfaOff + 4, true), true);
+    const sub = readIFD(dv, cfaOff, ifd.get(0xf000).values[0], true);
+    L.bits = sub.get(0xf003)?.values[0];
+    const bl = sub.get(0xf00a)?.values || [];
+    if (bl.length) { const mn = Math.min(...bl), mx = Math.max(...bl); L.black = mn === mx ? String(mn) : `${mn}〜${mx}`; }
+    L.lensCorrection = [0xf00b, 0xf00f, 0xf010].every((t) => sub.has(t));
+  } catch { /* compressed or unknown layout */ }
+  // EXIF + Fujifilm MakerNote from the embedded JPEG
+  try {
+    let a = -1;
+    for (let i = jpegOff; i < jpegOff + 0x200; i++) if (u8[i] === 0x45 && u8[i + 1] === 0x78 && u8[i + 2] === 0x69 && u8[i + 3] === 0x66 && u8[i + 4] === 0 && u8[i + 5] === 0) { a = i + 6; break; }
+    if (a > 0) {
+      const le = dv.getUint16(a) === 0x4949;
+      const i0 = readIFD(dv, a, dv.getUint32(a + 4, le), le);
+      const s = (m, t) => (m.get(t) ? String.fromCharCode(...m.get(t).values).split("\0")[0].trim() : undefined);
+      const rat = (m, t, k = 0) => { const e = m.get(t); if (!e) return undefined; const n = dv.getUint32(e.at + 8 * k, le), d = dv.getUint32(e.at + 8 * k + 4, le); return d ? n / d : undefined; };
+      const sw = s(i0, 0x131);
+      if (sw) { H.software = sw; const m = sw.match(/Ver\s*([\d.]+)/i); if (m) H.firmware = m[1]; }
+      const ex = readIFD(dv, a, i0.get(0x8769).values[0], le);
+      S.date = s(ex, 0x9003) || s(i0, 0x132);
+      const et = ex.get(0x829a); if (et) { const n = dv.getUint32(et.at, le), d = dv.getUint32(et.at + 4, le); S.exposure = n >= d ? `${(n / d).toFixed(n % d ? 1 : 0)} 秒` : `1/${Math.round(d / n)} 秒`; }
+      const f = rat(ex, 0x829d); if (f) S.aperture = "F" + (Math.round(f * 10) / 10);
+      S.iso = ex.get(0x8827)?.values[0];
+      const fl = rat(ex, 0x920a); if (fl) S.focal = Math.round(fl * 10) / 10 + " mm";
+      S.lens = s(ex, 0xa434);
+      info.serial.body = s(ex, 0xa431);
+      info.serial.lens = s(ex, 0xa435);
+      const mnE = ex.get(0x927c);
+      if (mnE && cstr(u8, mnE.at, mnE.at + 8) === "FUJIFILM") {
+        const base = mnE.at, m = readIFD(dv, base, dv.getUint32(base + 8, true), true);
+        const v = (t) => m.get(t)?.values[0];
+        info.serial.internal = m.get(0x10) ? String.fromCharCode(...m.get(0x10).values).split("\0")[0].replace(/\s+/g, " ").trim() : undefined;
+        const fm = v(0x1401), sat = v(0x1003);
+        if (sat !== undefined && MONO[sat]) S.film = MONO[sat];
+        else if (fm !== undefined) S.film = FILM[fm] ? FILM[fm] : `不明（${hex(fm, 3)}）`;
+        const wb = v(0x1002); if (wb !== undefined) S.wb = WB[wb] || `不明（${hex(wb, 3)}）`;
+        const ct = v(0x1005); if (wb === 0xff0 && ct) S.wb += `（${ct}K）`;
+        const dr = v(0x1403); if (dr) S.dr = "DR" + dr;
+      }
+    }
+  } catch { /* no EXIF */ }
+  return info;
+}
